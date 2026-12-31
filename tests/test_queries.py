@@ -89,3 +89,12 @@ def test_reissued_by_department(loaded):
     assert top["Health and Family Welfare Department"] == (4, 3)
     assert top["Industries and Commerce Department"] == (2, 1)
     assert "PWD" not in top   # nothing re-issued there
+
+
+def test_a_cancelled_live_notice_is_not_closing_soon(db, fixtures, tmp_path):
+    lines = [json.loads(line) for line in (fixtures / "worldbank.jsonl").read_text(encoding="utf-8").splitlines()]
+    cancelled = next(r for r in lines if r["id"] == "OP00486452") | {"notice_status": "Cancelled"}
+    path = tmp_path / "w.jsonl"
+    path.write_text("".join(json.dumps(r) + "\n" for r in [lines[0], cancelled]), encoding="utf-8")
+    load(db, "worldbank", path)
+    assert ids(queries.closing(db, "2026-12-31", days=14)) == ["OP00487842"]

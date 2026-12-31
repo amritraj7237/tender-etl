@@ -168,3 +168,64 @@ def test_spaces_in_text_are_collapsed(fixtures):
     data = row(fixtures, "assam", "2016_BTCWR_1465_1")
     data["tender"]["title"] = " Road   from A\nto B "
     assert normalise("assam", data)[0].title == "Road from A to B"
+
+
+def live_row(fixtures, notice_id):
+    for line in (fixtures / "worldbank.jsonl").read_text(encoding="utf-8").splitlines():
+        if json.loads(line)["id"] == notice_id:
+            return json.loads(line)
+    raise KeyError(notice_id)
+
+
+def test_live_notice(fixtures):
+    tender, issues = normalise("worldbank", live_row(fixtures, "OP00486452"))
+    assert (tender.ocid, tender.tender_id) == ("worldbank-OP00486452", "OP00486452")
+    assert tender.department == "Punjab Water Resources Division"
+    assert tender.title.startswith("Design, Supply, Installation, Testing & Commissioning of Integrated Flood")
+    assert tender.description == "Second Dam Rehabilitation and Improvement Project"
+    assert tender.reference == "IN-PUNJAB WRD-578145-GO-RFB"
+    assert (tender.published_at, tender.closing_at) == ("2026-12-09 00:00:00", "2027-01-11 11:00:00")
+    assert (tender.closing_basis, tender.stage) == ("closing date", "Published")
+    assert tender.value_inr is None
+    assert issues == []   # this source never gives an estimate, so a missing one is not a fault of the row
+
+
+def test_a_live_deadline_at_midnight_is_flagged(fixtures):
+    # The API says 00:00 for this notice. Its own text says bids close at 14:00.
+    tender, issues = normalise("worldbank", live_row(fixtures, "OP00487871"))
+    assert tender.closing_at == "2027-01-08 00:00:00"
+    assert reasons(issues) == {"closing_time_missing"}
+
+
+@pytest.mark.parametrize("notice_id, reason", [("OP00481582", "closes_before_published"), ("OP00039818", "closing_date_unreadable")])
+def test_live_notices_with_an_impossible_or_missing_deadline_are_rejected(fixtures, notice_id, reason):
+    tender, issues = normalise("worldbank", live_row(fixtures, notice_id))
+    assert tender is None
+    assert reasons(issues) == {reason}
+
+
+def test_the_longer_description_is_kept_only_when_it_adds_something(fixtures):
+    raw = row(fixtures, "himachal", "2016_HPIPH_13836_1")
+    raw["tender"]["title"], raw["tender"]["description"] = "Sewerage scheme", "Construction of 1.75  MLD STP"
+    assert normalise("himachal", raw)[0].description == "Construction of 1.75 MLD STP"
+    raw["tender"]["description"] = " Sewerage scheme "
+    assert normalise("himachal", raw)[0].description is None
+
+
+@pytest.mark.parametrize("raw_count, count", [(3, 3), (0, 0), ("NA", None), (None, None), (-1, None)])
+def test_bidder_count(fixtures, raw_count, count):
+    raw = row(fixtures, "assam", "2016_BTCWR_1465_1")
+    raw["tender"]["numberOfTenderers"] = raw_count
+    assert normalise("assam", raw)[0].bidder_count == count
+
+
+@pytest.mark.parametrize("name, kept", [
+    ("Govt.Contractor", False), ("GOVT. CONT.", False), ("gov. contractor", False), ("individual", False), ("Self", False), ("D", False),
+    ("AJAY KUMAR GOVT. CONTRACTOR", True), ("GOVIND CONTRACTOR PVT LTD", True), ("RK & CO", True), ("moin", True),
+])
+def test_a_job_title_is_not_a_supplier_name(fixtures, name, kept):
+    raw = row(fixtures, "himachal", "2016_HPIPH_13836_1")
+    raw["awards"] = [{"value": {"amount": 5000000}, "suppliers": [{"name": name}]}]
+    tender, issues = normalise("himachal", raw)
+    assert tender.awards[0].supplier == (name if kept else None)
+    assert ("supplier_placeholder" in reasons(issues)) is not kept

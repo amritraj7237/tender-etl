@@ -5,15 +5,16 @@ from dataclasses import astuple, dataclass
 from .normalise import Issue, normalise
 from .reissues import Notice, link_reissues, text_key
 from .sources import read_rows
+from .suppliers import supplier_key
 
 UPSERT_TENDER = """
-INSERT INTO tender (ocid, tender_id, source, buyer_id, title, reference, value_inr, published_at, closing_at,
+INSERT INTO tender (ocid, tender_id, source, buyer_id, title, description, reference, value_inr, bidder_count, published_at, closing_at,
                     closing_basis, stage, release_date, content_hash)
-VALUES (:ocid, :tender_id, :source, :buyer_id, :title, :reference, :value_inr, :published_at, :closing_at,
+VALUES (:ocid, :tender_id, :source, :buyer_id, :title, :description, :reference, :value_inr, :bidder_count, :published_at, :closing_at,
         :closing_basis, :stage, :release_date, :content_hash)
 ON CONFLICT (ocid) DO UPDATE SET
     tender_id = excluded.tender_id, source = excluded.source, buyer_id = excluded.buyer_id, title = excluded.title,
-    reference = excluded.reference, value_inr = excluded.value_inr, published_at = excluded.published_at,
+    description = excluded.description, bidder_count = excluded.bidder_count, reference = excluded.reference, value_inr = excluded.value_inr, published_at = excluded.published_at,
     closing_at = excluded.closing_at, closing_basis = excluded.closing_basis, stage = excluded.stage,
     release_date = excluded.release_date, content_hash = excluded.content_hash"""
 
@@ -125,13 +126,13 @@ def write_tenders(db, rows):
 
 
 def write_awards(db, tenders):
-    suppliers = {text_key(a.supplier): a.supplier for t in tenders for a in t.awards if a.supplier}
+    suppliers = {supplier_key(a.supplier): a.supplier for t in tenders for a in t.awards if a.supplier}
     db.many("INSERT INTO supplier (id, name) VALUES (:id, :name) ON CONFLICT (id) DO NOTHING",
             [{"id": key, "name": name} for key, name in suppliers.items()])
     db.many("DELETE FROM award WHERE ocid = :ocid", [{"ocid": t.ocid} for t in tenders])
     db.many("INSERT INTO award (ocid, award_no, supplier_id, amount_inr, award_date) "
             "VALUES (:ocid, :award_no, :supplier_id, :amount_inr, :award_date)",
-            [{"ocid": t.ocid, "award_no": a.award_no, "supplier_id": text_key(a.supplier) if a.supplier else None,
+            [{"ocid": t.ocid, "award_no": a.award_no, "supplier_id": supplier_key(a.supplier) if a.supplier else None,
               "amount_inr": a.amount_inr, "award_date": a.award_date} for t in tenders for a in t.awards])
 
 

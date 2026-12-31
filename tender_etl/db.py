@@ -70,11 +70,19 @@ class Database:
     def _sql(self, sql):
         return re.sub(r":([a-z_]+)", r"%(\1)s", sql.replace("%", "%%")) if self.postgres else sql
 
-    def create_schema(self):
+    def _columns(self, table):
         if self.postgres:
-            self.conn.execute(read_sql("schema"))
-        else:
-            self.conn.executescript(read_sql("schema"))
+            return {r["column_name"] for r in self.query(
+                "SELECT column_name FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = :name", {"name": table})}
+        return {r["name"] for r in self.query(f"PRAGMA table_info({table})")}
+
+    def create_schema(self):
+        existing = self._columns("tender")
+        if existing and "bidder_count" not in existing:
+            raise ConnectError("This database was made by an older version. Delete its tables, or the .db file, and run load again.")
+        run = self.conn.execute if self.postgres else self.conn.executescript
+        run(read_sql("schema"))
+        run(read_sql("search_postgres" if self.postgres else "search_sqlite"))
         self.conn.commit()
 
     def execute(self, sql, params=None):

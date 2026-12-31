@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "tender-etl"
-version = "0.1.0"
-description = "Loads public Indian tender data into PostgreSQL or SQLite, links re-issued tenders and reports every bad row"
+version = "0.2.0"
+description = "Loads public Indian tender data into PostgreSQL or SQLite, shows who wins, searches it fast and reports every bad row"
 requires-python = ">=3.10"
 dependencies = []
 

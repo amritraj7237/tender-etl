@@ -1,18 +1,20 @@
-"""Turn one raw row from either state into one Tender, and say what was wrong with it.
+"""Turn one raw row from any source into one Tender, and say what was wrong with it.
 
-The two files use the same standard (OCDS) but not the same habits:
+The two state files use the same standard (OCDS) but not the same habits, and the live notices use neither:
 
-              Himachal Pradesh           Assam
-  dates       2016-12-06T17:00:00Z       2016-12-28 18:00:00 (day and month swapped when the day is 1 to 12)
-  closing     tenderPeriod.endDate       not given, so the bid opening date is used
-  value       number                     number, or text such as "30,73,960"
-  awards      yes                        no, only a stage such as "AOC"
+              Himachal Pradesh           Assam                                World Bank India (live)
+  dates       2016-12-06T17:00:00Z       2016-12-28 18:00:00, with day and    16-Dec-2026
+                                         month swapped when the day is 1-12
+  closing     tenderPeriod.endDate       not given, bid opening is used       a date field and a time field
+  value       number                     number, or text like "30,73,960"     never given
+  awards      yes                        no, only a stage such as "AOC"       no
 """
 import re
 from dataclasses import dataclass, field
 from datetime import datetime
 
 from .sources import SOURCES
+from .suppliers import is_filler
 
 
 @dataclass(frozen=True)
@@ -28,6 +30,7 @@ REASONS = {
     "buyer_missing": Reason("rejected", "The buyer is empty."),
     "published_date_unreadable": Reason("rejected", "The published date is missing or not a date."),
     "closing_date_unreadable": Reason("rejected", "The closing date is missing or not a date."),
+    "closing_time_missing": Reason("flagged", "The deadline is given as 00:00, which usually means no time was entered. Check the notice."),
     "closes_before_published": Reason("rejected", "The tender closes before it was published, so one date is wrong."),
     "test_tender": Reason("rejected", "The title says it is a test tender."),
     "value_missing": Reason("flagged", "No estimated value. Stored as empty."),
@@ -40,7 +43,7 @@ REASONS = {
     "award_value_placeholder": Reason("flagged", "An award is between Rs 1 and Rs 999. Stored as empty."),
     "award_value_unreadable": Reason("flagged", "An award value is not a positive number. Stored as empty."),
     "award_date_missing": Reason("flagged", "There is an award but no award date."),
-    "supplier_placeholder": Reason("flagged", 'The supplier name is a filler such as "contractor". Stored as empty.'),
+    "supplier_placeholder": Reason("flagged", 'The supplier name is a filler such as "Govt. Contractor". Stored as empty.'),
     "same_day_repeat": Reason("flagged", "The same notice is listed twice on one day. Both are kept, a person should check."),
     "published_date_swapped": Reason("repaired", "The source swapped day and month in the published date. Swapped back."),
 }
@@ -48,7 +51,6 @@ REASONS = {
 SMALLEST_REAL_VALUE = 1_000
 VERY_LARGE_VALUE = 5_000_000_000
 EMPTY_WORDS = {"", "na", "n/a", "nil", "none", "null", "-"}
-SUPPLIER_FILLERS = EMPTY_WORDS | {"contractor", "bidder", "supplier"}
 TEST_TITLE = re.compile(r"\W*(test|testing|dummy|demo) tender\b", re.IGNORECASE)
 
 
@@ -76,6 +78,8 @@ class Tender:
     closing_basis: str
     stage: str | None
     release_date: str
+    description: str | None = None    # only when it says more than the title
+    bidder_count: int | None = None
     awards: tuple[Award, ...] = ()
 
 
@@ -141,9 +145,23 @@ def _assam_published(raw):
     return date, False
 
 
+def _live_as_ocds(row):
+    """Give a live notice the shape of the other two sources."""
+    day, time = str(row.get("submission_deadline_date") or "")[:10], row.get("submission_deadline_time") or "00:00"
+    return {
+        "ocid": f"worldbank-{row['id']}" if row.get("id") else None, "date": row.get("fetched_at"),
+        "buyer": {"name": row.get("contact_organization")},
+        "tender": {"id": row.get("id"), "title": row.get("bid_description"), "description": row.get("project_name"),
+                   "externalReference": row.get("bid_reference_no"), "datePublished": row.get("noticedate"),
+                   "tenderPeriod": {"endDate": f"{day} {time}" if day else ""}, "stage": row.get("notice_status")},
+    }
+
+
 def normalise(source, row, line_no=0):
     """Return (Tender or None, issues). None means the row was rejected."""
     state = SOURCES[source].state
+    if source == "worldbank":
+        row = _live_as_ocds(row)
     raw = row.get("tender") or {}
     tender_id, ocid = clean(raw.get("id")), clean(row.get("ocid"))
     raw_id = tender_id if tender_id and ocid else f"line {line_no}"
@@ -171,6 +189,10 @@ def normalise(source, row, line_no=0):
             published, swapped = _assam_published(raw_published)
             raw_closing, basis = (raw.get("bidOpening") or {}).get("date"), "bid opening"
             closing = _date(raw_closing, "%d-%m-%Y %H:%M")
+        elif source == "worldbank":
+            published, swapped = _date(raw_published, "%d-%b-%Y"), False
+            raw_closing, basis = raw["tenderPeriod"]["endDate"], "closing date"
+            closing = _date(raw_closing, "%Y-%m-%d %H:%M")
         else:
             published, swapped = _date(raw_published, "%Y-%m-%dT%H:%M:%SZ"), False
             raw_closing, basis = (raw.get("tenderPeriod") or {}).get("endDate"), "closing date"
@@ -180,23 +202,28 @@ def normalise(source, row, line_no=0):
         require(published <= closing, "closes_before_published", f"published {raw_published}, {basis} {raw_closing}")
         if swapped:
             note("published_date_swapped", f"{raw_published} read as {published:%d %b %Y}")
+        if source == "worldbank" and closing.hour == closing.minute == 0:
+            note("closing_time_missing", raw_closing)
     except _Rejected:
         return None, list(found.values())
 
     raw_value = (raw.get("value") or {}).get("amount")
-    value, problem = parse_amount(raw_value)
+    value, problem = (None, None) if source == "worldbank" else parse_amount(raw_value)
     if problem:
         note(problem, "" if raw_value is None else str(raw_value))
-    elif value >= VERY_LARGE_VALUE:
+    elif value and value >= VERY_LARGE_VALUE:
         note("value_very_large", str(value))
 
     awards = _awards(row, note)
     stage = clean(raw.get("stage"))
+    description, bidders = clean(raw.get("description")), raw.get("numberOfTenderers")
     return Tender(
         ocid=ocid, tender_id=tender_id, source=source, state=state, buyer_name=buyer,
         department=buyer.split("||")[0].strip(), title=title, reference=clean(raw.get("externalReference")),
         value_inr=value, published_at=str(published), closing_at=str(closing), closing_basis=basis,
-        stage="Awarded" if awards or stage == "AOC" else stage, release_date=str(row.get("date") or ""), awards=awards,
+        stage="Awarded" if awards or stage == "AOC" else stage, release_date=str(row.get("date") or ""),
+        description=description if description != title else None, awards=awards,
+        bidder_count=bidders if isinstance(bidders, int) and bidders >= 0 else None,
     ), list(found.values())
 
 
@@ -214,7 +241,7 @@ def _awards(row, note):
             note("award_" + problem, f"award {number}: {raw_amount}")
         suppliers = raw.get("suppliers") or [{}]
         name = clean(suppliers[0].get("name"))
-        if name is None or name.lower() in SUPPLIER_FILLERS:
+        if name is None or is_filler(name):
             note("supplier_placeholder", f"award {number}: {suppliers[0].get('name')}")
             name = None
         awards.append(Award(number, name, amount, f"{date:%Y-%m-%d}" if date else None))

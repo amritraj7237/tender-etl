@@ -12,8 +12,10 @@ CREATE TABLE IF NOT EXISTS tender (
     source         TEXT NOT NULL,
     buyer_id       TEXT NOT NULL REFERENCES buyer (id),
     title          TEXT NOT NULL,
+    description    TEXT,             -- only when it says more than the title
     reference      TEXT,
     value_inr      BIGINT CHECK (value_inr > 0),
+    bidder_count   INTEGER CHECK (bidder_count >= 0),
     published_at   TIMESTAMP NOT NULL,
     closing_at     TIMESTAMP NOT NULL,
     closing_basis  TEXT NOT NULL,
@@ -64,5 +66,6 @@ CREATE TABLE IF NOT EXISTS issue (
 
 CREATE INDEX IF NOT EXISTS tender_closing ON tender (closing_at);
 CREATE INDEX IF NOT EXISTS tender_tender_id ON tender (tender_id);
-CREATE INDEX IF NOT EXISTS tender_superseded_by ON tender (superseded_by);
+-- Only the replaced notices, about 3 in 100. A full index makes SQLite think "not replaced" is rare, and use it.
+CREATE INDEX IF NOT EXISTS tender_superseded_by ON tender (superseded_by) WHERE superseded_by IS NOT NULL;
 CREATE INDEX IF NOT EXISTS award_supplier ON award (supplier_id);

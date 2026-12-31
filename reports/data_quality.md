@@ -28,7 +28,7 @@ Every row counted here is listed with its id and reason in `data_quality_rows.cs
 | `award_value_placeholder` | 0 | 11 | An award is between Rs 1 and Rs 999. Stored as empty. | 2013_HPIPH_1554_1 (award 1: 123) |
 | `award_value_zero` | 0 | 61 | An award has the value 0. Stored as empty. | 2014_HPIPH_4957_1 (award 1: 0; award 2: 0; award 3: 0; award 4: 0) |
 | `same_day_repeat` | 512 | 4 | The same notice is listed twice on one day. Both are kept, a person should check. | 2016_DOT_1139_1 (same as 2016_DOT_1139_2) |
-| `supplier_placeholder` | 0 | 10 | The supplier name is a filler such as "contractor". Stored as empty. | 2016_HPIPH_13836_1 (award 2: contractor) |
+| `supplier_placeholder` | 0 | 37 | The supplier name is a filler such as "Govt. Contractor". Stored as empty. | 2013_HPIPH_2537_1 (award 1: individual) |
 | `value_missing` | 1,580 | 2 | No estimated value. Stored as empty. | 2019_CD_14914_1 |
 | `value_placeholder` | 16 | 4 | The estimated value is between Rs 1 and Rs 999. Stored as empty. | 2017_ICD_1931_1 (1) |
 | `value_very_large` | 17 | 0 | The estimated value is Rs 500 crore or more. Kept, but check it by hand. | 2017_FCS_1598_1 (19803960000) |

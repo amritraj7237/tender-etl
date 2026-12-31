@@ -34,3 +34,16 @@ def test_report_is_the_same_every_time(db, fixtures, tmp_path):
 
 def test_all_reasons_are_explained():
     assert all(r.severity in ("rejected", "flagged", "repaired") and r.meaning for r in REASONS.values())
+
+
+def test_live_notices_get_their_own_summary(db, fixtures, tmp_path):
+    """The numbers of the two fixed files stay reproducible, whatever was live that day."""
+    load(db, "assam", fixtures / "assam.jsonl")
+    link(db)
+    alone = write_report(db, tmp_path / "a")[0].read_bytes()
+    load(db, "worldbank", fixtures / "worldbank.jsonl")
+    summary, rows_file = write_report(db, tmp_path / "b")
+    assert summary.read_bytes() == alone
+    live = (tmp_path / "b" / "data_quality_live.md").read_text(encoding="utf-8")
+    assert "| World Bank India | 8 | 5 | 3 |" in live and "Assam" not in live
+    assert "OP00481582" in rows_file.read_text(encoding="utf-8")

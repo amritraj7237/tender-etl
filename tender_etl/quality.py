@@ -1,4 +1,7 @@
-"""Write the data quality report: a short summary to read and a CSV with every single row."""
+"""Write the data quality report: a short summary to read and a CSV with every single row.
+
+Live notices change every day, so they get a summary of their own.
+"""
 import csv
 from pathlib import Path
 
@@ -22,14 +25,16 @@ def write_report(db, out_dir):
         for i in issues:
             out.writerow([i["source"], i["raw_id"], i["severity"], i["reason"], REASONS[i["reason"]].meaning, i["detail"]])
 
-    summary = out_dir / "data_quality.md"
-    summary.write_text(_summary(db, issues), encoding="utf-8", newline="\n")
+    loaded = {r["source"]: r["n"] for r in db.query("SELECT source, COUNT(*) AS n FROM tender GROUP BY source")}
+    summary, live = out_dir / "data_quality.md", out_dir / "data_quality_live.md"
+    for path, used in ((summary, [s for s in SOURCES.values() if s.key in loaded and not s.live]),
+                       (live, [s for s in SOURCES.values() if s.key in loaded and s.live])):
+        if used:
+            path.write_text(_summary(loaded, used, [i for i in issues if i["source"] in {s.key for s in used}]), encoding="utf-8", newline="\n")
     return summary, rows_file
 
 
-def _summary(db, issues):
-    loaded = {r["source"]: r["n"] for r in db.query("SELECT source, COUNT(*) AS n FROM tender GROUP BY source")}
-    used = [s for s in SOURCES.values() if s.key in loaded]
+def _summary(loaded, used, issues):
     lines = ["# Data quality report", "", "Every row counted here is listed with its id and reason in `data_quality_rows.csv`.", "",
              "| Source | Rows | Loaded | Rejected |", "|---|---:|---:|---:|"]
     for s in used:

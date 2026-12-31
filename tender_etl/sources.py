@@ -20,11 +20,13 @@ class Source:
     key: str
     state: str
     url: str
+    live: bool = False   # read page by page with `ingest`, not downloaded as one file with `fetch`
 
 
 SOURCES = {
     "assam": Source("assam", "Assam", "https://data.open-contracting.org/en/publication/131/download?name=full.jsonl.gz"),
     "himachal": Source("himachal", "Himachal Pradesh", "https://data.open-contracting.org/en/publication/77/download?name=full.jsonl.gz"),
+    "worldbank": Source("worldbank", "World Bank India", "https://search.worldbank.org/api/v2/procnotices", live=True),
 }
 
 
@@ -54,7 +56,7 @@ def fetch(key, data_dir, url=None, force=False):
         part.unlink(missing_ok=True)
         raise FetchError(f"Could not download {key}: {error}") from error
     os.replace(part, path)
-    _write_manifest(data_dir, key, {
+    write_manifest(data_dir, key, {
         "url": url, "rows": rows, "bytes": path.stat().st_size,
         "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
         "fetched_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
@@ -62,7 +64,7 @@ def fetch(key, data_dir, url=None, force=False):
     return path
 
 
-def _write_manifest(data_dir, key, entry):
+def write_manifest(data_dir, key, entry):
     path = data_dir / "manifest.json"
     manifest = json.loads(path.read_text()) if path.exists() else {}
     manifest[key] = entry

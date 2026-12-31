@@ -10,5 +10,7 @@ build/
 # raw downloads and the full row-level report are rebuilt by the commands in the README
 data/
 reports/*.csv
+# live notices change every day, so their report does too
+reports/data_quality_live.md
 # private notes
 EMAIL.md

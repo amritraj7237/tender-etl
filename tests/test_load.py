@@ -1,9 +1,12 @@
 import gzip
 import json
+import sqlite3
 
 import pytest
 
+from tender_etl.db import ConnectError, connect
 from tender_etl.load import link, load
+from tender_etl.suppliers import supplier_key
 
 COUNTS = "SELECT (SELECT count(*) FROM tender) AS t, (SELECT count(*) FROM award) AS a, (SELECT count(*) FROM buyer) AS b, " \
          "(SELECT count(*) FROM supplier) AS s, (SELECT count(*) FROM tender_version) AS v, (SELECT count(*) FROM issue) AS i"
@@ -155,3 +158,48 @@ def test_seeing_the_same_content_later_moves_the_date_forward(db, tmp_path, one)
     load(db, "assam", write(tmp_path / "3.jsonl", [last]))
     assert load(db, "assam", write(tmp_path / "2.jsonl", [middle])).stale == 1
     assert db.query("SELECT title FROM tender") == [{"title": one["tender"]["title"]}]
+
+
+def test_live_notices_load_next_to_the_other_sources(db, fixtures):
+    load(db, "assam", fixtures / "assam.jsonl")
+    result = load(db, "worldbank", fixtures / "worldbank.jsonl")
+    assert (result.read, result.new, result.rejected) == (8, 5, 3)
+    again = load(db, "worldbank", fixtures / "worldbank.jsonl")
+    assert (again.new, again.changed, again.unchanged) == (0, 0, 5)
+
+
+def test_an_extended_live_deadline_is_an_amendment(db, fixtures, tmp_path):
+    first = json.loads((fixtures / "worldbank.jsonl").read_text(encoding="utf-8").splitlines()[0])
+    load(db, "worldbank", write(tmp_path / "v1.jsonl", [first]))
+    later = first | {"submission_deadline_date": "2027-01-22T00:00:00Z", "fetched_at": "2027-01-05T11:00:00+00:00"}
+    result = load(db, "worldbank", write(tmp_path / "v2.jsonl", [later]))
+    assert (result.new, result.changed) == (0, 1)
+    assert [v["closing_at"] for v in db.query("SELECT closing_at FROM tender_version ORDER BY version_no")] == ["2027-01-08 14:00:00", "2027-01-22 14:00:00"]
+
+
+def test_description_and_bidder_count_are_stored(db, tmp_path, one):
+    one["tender"]["numberOfTenderers"], one["tender"]["description"] = 4, "Boulder pitching on the left bank"
+    load(db, "assam", write(tmp_path / "x.jsonl", [one]))
+    assert db.query("SELECT bidder_count, description FROM tender") == [{"bidder_count": 4, "description": "Boulder pitching on the left bank"}]
+
+
+@pytest.mark.parametrize("a, b, same", [
+    ("NEW INDIA CONTRACTORS AND DEVELOPERS PRIVATE LIMITED", "New India Contractors & Developers Pvt. Ltd", True),
+    ("Dogra Construction Co Pvt Ltd", "DOGRA CONSTRUCTION COMPANY PVT LTD", True),
+    ("M/S INDU FURNITURE HOUSE", "Indu Furniture House", True),
+    ("M/s Gopal Singh", "Gopal Singh", False),           # a firm and a person, no proof they are one
+    ("Ajay Kumar Govt. Contractor", "Ajay Kumar", False),
+    ("M.S. Associates", "S. Associates", False),         # initials, not "M/s"
+])
+def test_supplier_names_are_merged_only_when_it_is_a_spelling_difference(a, b, same):
+    assert (supplier_key(a) == supplier_key(b)) is same
+
+
+def test_a_database_from_an_older_version_is_a_clear_error(tmp_path):
+    path = str(tmp_path / "old.db")
+    conn = sqlite3.connect(path)
+    conn.execute("CREATE TABLE tender (ocid TEXT PRIMARY KEY, title TEXT)")
+    conn.commit()
+    conn.close()
+    with connect(path) as db, pytest.raises(ConnectError, match="older version"):
+        db.create_schema()
