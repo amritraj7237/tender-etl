@@ -1,0 +1,14 @@
+.venv/
+__pycache__/
+.pytest_cache/
+*.egg-info/
+build/
+*.db
+*.db-journal
+*.sqlite3
+.env
+# raw downloads and the full row-level report are rebuilt by the commands in the README
+data/
+reports/*.csv
+# private notes
+EMAIL.md

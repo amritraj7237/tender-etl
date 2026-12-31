@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "tender-etl"
+version = "0.1.0"
+description = "Loads public Indian tender data into PostgreSQL or SQLite, links re-issued tenders and reports every bad row"
+requires-python = ">=3.10"
+dependencies = []
+
+[project.optional-dependencies]
+postgres = ["psycopg[binary]>=3.1"]
+dev = ["pytest>=8", "psycopg[binary]>=3.1"]
+
+[project.scripts]
+tender-etl = "tender_etl.cli:main"
+
+[tool.setuptools]
+packages = ["tender_etl"]
+
+[tool.setuptools.package-data]
+tender_etl = ["sql/*.sql"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
